@@ -66,10 +66,12 @@ set(SOURCES
         core/session/runtime_config.cpp
         core/support/util.cpp
         core/session/exploit_session.cpp
+        core/session/backend/cve_2026_98260_backend.cpp
         core/session/handoff_probe.cpp
         core/session/victim_process.cpp
         core/session/victim_context.cpp
         core/support/native_resource.cpp
+        core/support/sha256.cpp
 )
 
 add_executable(src ${SOURCES})

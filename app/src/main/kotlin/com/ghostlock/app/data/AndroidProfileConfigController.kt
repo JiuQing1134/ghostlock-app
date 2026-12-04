@@ -170,6 +170,8 @@ internal class AndroidProfileConfigController(
                 }
             }
 
+            "direct_98260" -> Unit /* whole-chain backend route: no geometry */
+
             "multicast_waiter" -> {
                 for (field in RouteMulticastFields) {
                     val current = value("$routePrefix.$field")
@@ -208,7 +210,9 @@ internal class AndroidProfileConfigController(
                 }
             }
         }
-        if (fallbackTo != null && fallbackTo != "none" && fallbackTo !in ProfileConfig.Routes) {
+        if (fallbackTo != null && fallbackTo != "none" &&
+            fallbackTo !in ProfileConfig.FallbackRoutes
+        ) {
             invalid += "fallback.to"
         } else if (fallbackPrefix != null) {
             when (fallbackTo) {
@@ -301,7 +305,7 @@ internal class AndroidProfileConfigController(
         } else {
             val fallback = override["fallback"].asValueMap() ?: valueMapOf()
             fallback["to"] = fallbackTo
-            if (fallbackTo in ProfileConfig.Routes) {
+            if (fallbackTo in ProfileConfig.FallbackRoutes) {
                 val branch = fallback["route"].asValueMap()?.get(fallbackTo).asValueMap()
                     ?: routeBranchTemplate(fallbackTo)
                 fallback["route"] = valueMapOf(fallbackTo to branch)
@@ -309,7 +313,7 @@ internal class AndroidProfileConfigController(
                 fallback.remove("route")
             }
             override["fallback"] = fallback
-            pruneOverrideBranches(override, "fallback", fallbackTo.takeIf { it in ProfileConfig.Routes })
+            pruneOverrideBranches(override, "fallback", fallbackTo.takeIf { it in ProfileConfig.FallbackRoutes })
         }
         writeAdvancedOverride(release, override)
         persistSnapshot(release, pair)
@@ -895,6 +899,7 @@ internal class AndroidProfileConfigController(
                 "waiter_off", "buffer_size", "task_offset", "lock_offset",
                 "compact_waiter",
             ),
+            "direct_98260" to emptyList(),
         )
         private val RouteMulticastFields = listOf(
             "buffer_size", "task_offset", "lock_offset",

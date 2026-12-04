@@ -16,6 +16,12 @@ enum class RouteKind(
     MULTICAST_WAITER(3u, "multicast_waiter", MulticastConfig.EMPTY, { value ->
         MulticastConfig.from(value)
     }),
+
+    /**
+     * CVE-2026-98260 backend: no futex middleware and no route geometry. The
+     * backend owns the whole chain, so the route section stays empty.
+     */
+    DIRECT_98260(4u, "direct_98260", NoRouteConfig, { NoRouteConfig }),
     ;
 
     fun emptyConfig(): RouteConfig = empty

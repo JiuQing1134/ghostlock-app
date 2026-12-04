@@ -8,7 +8,12 @@
 namespace ghostlock::route {
     /* Thin entry over the route-policy registry: the profile picks the policy
      * and the generic dispatcher runs it (with the declared fallback), so no
-     * per-route branch lives here. */
+     * per-route branch lives here.
+     *
+     * direct_98260 is not a futex middleware: the cve_2026_98260 backend runs
+     * the staged run.sh itself and never calls this controller. Its policy is
+     * deliberately absent from RoutePolicyList, so a direct profile resolves
+     * to no registered policy and reports ROUTE_UNSUPPORTED here. */
     struct RouteController {
         ghostlock::race::PiRace *race;
         const ghostlock::profile::TargetProfile *profile;

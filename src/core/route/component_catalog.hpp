@@ -19,6 +19,7 @@ namespace ghostlock::runtime {
     enum class BackendKind : std::uint8_t {
         Cve2026_43499 = 1,
         Cve2026_64560 = 2,
+        Cve2026_98260 = 3,
     };
 
     /* Middleware reuses the profile route enum: the three tactics are exactly
@@ -37,7 +38,8 @@ namespace ghostlock::runtime {
     }
 
     [[nodiscard]] constexpr bool backend_available(BackendKind kind) noexcept {
-        return kind == BackendKind::Cve2026_43499;
+        return kind == BackendKind::Cve2026_43499 ||
+               kind == BackendKind::Cve2026_98260;
     }
 
     [[nodiscard]] constexpr bool middleware_available(MiddlewareKind kind) noexcept {
@@ -46,13 +48,18 @@ namespace ghostlock::runtime {
                kind == MiddlewareKind::MulticastWaiter;
     }
 
-    /* Per-id availability pre-check: the three ids are each selectable. This
-     * says nothing about whether the tuple is a catalogued pipeline. */
+    /* Per-id availability pre-check: every individually selectable id passes.
+     * The third axis is normally a futex middleware; the 98260 direct route
+     * owns the whole chain, so its route kind is admitted only together with
+     * its backend (the tuple authority below is still combination_supported).
+     * This says nothing about whether the tuple is a catalogued pipeline. */
     [[nodiscard]] constexpr bool selection_supported(
         const ComponentSelection &selection) noexcept {
         return frontend_available(selection.frontend) &&
                backend_available(selection.backend) &&
-               middleware_available(selection.middleware);
+               (middleware_available(selection.middleware) ||
+                (selection.backend == BackendKind::Cve2026_98260 &&
+                 selection.middleware == MiddlewareKind::Direct98260));
     }
 
     /* THE dispatch authority: the exact tuples the orchestrator can enumerate
@@ -63,9 +70,12 @@ namespace ghostlock::runtime {
      * together; the host test asserts the two never diverge. */
     [[nodiscard]] constexpr bool combination_supported(
         const ComponentSelection &selection) noexcept {
-        return selection.frontend == FrontendKind::RootChild &&
-               selection.backend == BackendKind::Cve2026_43499 &&
-               middleware_available(selection.middleware);
+        return (selection.frontend == FrontendKind::RootChild &&
+                selection.backend == BackendKind::Cve2026_43499 &&
+                middleware_available(selection.middleware)) ||
+               (selection.frontend == FrontendKind::RootChild &&
+                selection.backend == BackendKind::Cve2026_98260 &&
+                selection.middleware == MiddlewareKind::Direct98260);
     }
 
     /* Dispatch target for one catalogued combination. It names the FULL triple,
@@ -76,15 +86,21 @@ namespace ghostlock::runtime {
      * against that value, so a branch cannot be wired to another (still
      * supported) combination without failing to compile. */
     enum class DispatchTarget : std::uint8_t {
-        None,
-        RootChild_Cve43499_SelectStack,
-        RootChild_Cve43499_TcpZerocopy,
-        RootChild_Cve43499_MulticastWaiter,
+        None = 0,
+        RootChild_Cve43499_SelectStack = 1,
+        RootChild_Cve43499_TcpZerocopy = 2,
+        RootChild_Cve43499_MulticastWaiter = 3,
+        RootChild_Cve98260_Direct = 4,
     };
 
     [[nodiscard]] constexpr DispatchTarget dispatch_target_of(
         FrontendKind frontend, BackendKind backend,
         MiddlewareKind middleware) noexcept {
+        if (frontend == FrontendKind::RootChild &&
+            backend == BackendKind::Cve2026_98260 &&
+            middleware == MiddlewareKind::Direct98260) {
+            return DispatchTarget::RootChild_Cve98260_Direct;
+        }
         if (frontend != FrontendKind::RootChild ||
             backend != BackendKind::Cve2026_43499) {
             return DispatchTarget::None;
@@ -113,7 +129,12 @@ namespace ghostlock::runtime {
     }
 
     [[nodiscard]] constexpr std::string_view backend_name(BackendKind kind) noexcept {
-        return kind == BackendKind::Cve2026_43499 ? "cve_2026_43499" : "cve_2026_64560";
+        switch (kind) {
+            case BackendKind::Cve2026_43499: return "cve_2026_43499";
+            case BackendKind::Cve2026_98260: return "cve_2026_98260";
+            case BackendKind::Cve2026_64560: return "cve_2026_64560";
+        }
+        return "unknown";
     }
 
     [[nodiscard]] constexpr std::string_view middleware_name(MiddlewareKind kind) noexcept {
@@ -121,6 +142,7 @@ namespace ghostlock::runtime {
             case MiddlewareKind::TcpZerocopy: return "tcp_zerocopy";
             case MiddlewareKind::SelectStack: return "select_stack";
             case MiddlewareKind::MulticastWaiter: return "multicast_waiter";
+            case MiddlewareKind::Direct98260: return "direct_98260";
             default: return "auto";
         }
     }

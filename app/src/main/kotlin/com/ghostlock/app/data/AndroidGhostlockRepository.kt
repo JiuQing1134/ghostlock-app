@@ -11,6 +11,8 @@ import com.ghostlock.app.BuildConfig
 import com.ghostlock.app.BuildInfo
 import com.ghostlock.app.data.ManagerScanner
 import com.ghostlock.app.domain.model.CpuPair
+import com.ghostlock.app.domain.model.Cve98260Issue
+import com.ghostlock.app.domain.model.Cve98260Report
 import com.ghostlock.app.domain.model.DebugSettings
 import com.ghostlock.app.domain.model.KernelSnapshot
 import com.ghostlock.app.domain.model.OffsetCandidate
@@ -97,6 +99,11 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
     private var shizukuPreferenceSet = false
     private var pendingParsedDocument: PendingParsedDocument? = null
     private val shizukuRunner = ShizukuExploitRunner(appContext)
+    /** Same-boot single-run guard for the CVE-2026-98260 chain. */
+    private val cve98260Guard = Cve98260RunGuard(filesDir)
+    /** Outcome of the most recent 98260 attempt, read by the UI after a run. */
+    @Volatile
+    private var cve98260Report: Cve98260Report? = null
 
     init {
         buildCpuPairs()
@@ -444,18 +451,84 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
                         profileBlob
                     }
                     dumpRuntimeProfile(archivedLog, writeSidecar, release, pair, runtimeBlob)
+                    val direct98260 = Cve98260Assets.isDirect98260(runtimeBlob)
+                    if (direct98260) {
+                        /* Fast gate before binding: a missing stock manager,
+                         * wrong kernel/route, hash-mismatched asset or a
+                         * previous same-boot attempt must never start native. */
+                        val issues = Cve98260Preflight.evaluateApp(
+                            appContext,
+                            release,
+                            runtimeBlob,
+                            shizukuRunner.status(),
+                        ) + listOfNotNull(cve98260Guard.inspect())
+                        if (issues.isNotEmpty()) {
+                            issues.forEach { issue ->
+                                archivedLog("<-> error: ${Cve98260IssueText.message(appContext, issue)}")
+                                archivedLog(Cve98260RunObserver.issueLine(issue))
+                            }
+                            cve98260Report = Cve98260Report(
+                                started = false,
+                                issue = issues.first(),
+                                parked = issues.any { it.code == "parked_zombie" },
+                            )
+                            return@withDebugAttackLog 1
+                        }
+                        cve98260Report = Cve98260Report()
+                        /* Persist the attempt before the service can fork the
+                         * chain; rolled back below when native never started. */
+                        cve98260Guard.markAttempt()
+                    }
                     archivedLog("<b> starting UserService")
                     resetRunState()
-                    shizukuRunner.run(
+                    val observer = Cve98260RunObserver(archivedLog)
+                    val code = shizukuRunner.run(
                         pair, safeModeEnabled, forceAttackTest, profileBlob, debugDir,
-                        selectedManagerPackage(), archivedLog,
+                        selectedManagerPackage(), observer::log,
                     ) { step, status ->
                         if (status == "disabled") clearRunState() else applyRunStatus(step, status)
                     }
+                    if (direct98260) {
+                        val report = observer.report(code)
+                        if (!observer.nativeStarted) {
+                            /* Shell preflight/staging aborted before launch: a
+                             * fixed manager/tracefs/space issue can retry in
+                             * this boot. */
+                            cve98260Guard.rollbackAttempt()
+                        } else {
+                            when {
+                                report.parked ->
+                                    cve98260Guard.markParked(observer.failCode ?: "PARKED=1")
+
+                                report.issue != null ->
+                                    cve98260Guard.markFailure(report.issue.code)
+                            }
+                        }
+                        cve98260Report = report
+                    }
+                    code
                 }
             }
         }
     }
+
+    override suspend fun cve98260PreflightIssue(): Cve98260Issue? = withContext(Dispatchers.IO) {
+        val release = System.getProperty("os.version", "").orEmpty()
+        val pair = cpuPairs.getOrNull(selectedCpuPair) ?: return@withContext null
+        val config = runCatching { profileController.load(release, pair) }.getOrNull()
+            ?: return@withContext null
+        if (!config.hasProfile) return@withContext null
+        val blob = profileController.nativeDocument(config) ?: return@withContext null
+        if (!Cve98260Assets.isDirect98260(blob)) return@withContext null
+        Cve98260Preflight.evaluateApp(
+            appContext,
+            release,
+            blob,
+            shizukuRunner.status(),
+        ).firstOrNull() ?: cve98260Guard.inspect()
+    }
+
+    override fun lastCve98260Report(): Cve98260Report? = cve98260Report
 
     /* --- attack step status ------------------------------------------------
      * The native process reports each step over stdout and waits for an ACK on
@@ -624,6 +697,15 @@ class AndroidGhostlockRepository(context: Context) : GhostlockRepository {
             // offset, so the blob is rescanned and rewritten.
             if (safeModeEnabled) {
                 profileBlob = NativeProfileDocument.patchSafeMode(profileBlob) ?: profileBlob
+            }
+            if (Cve98260Assets.isDirect98260(profileBlob)) {
+                /* direct_98260 needs the shell domain (tracefs + su); the
+                 * app-uid direct path is refused before any staging/native. */
+                val issue = Cve98260Issue("shizuku_not_ready", "direct")
+                onLog("<-> error: ${Cve98260IssueText.message(appContext, issue)}")
+                onLog(Cve98260RunObserver.issueLine(issue))
+                cve98260Report = Cve98260Report(started = false, issue = issue)
+                return 1
             }
             dumpRuntimeProfile(onLog, writeSidecar, release, pair, profileBlob)
             val ksuOffset = AtomicLong()

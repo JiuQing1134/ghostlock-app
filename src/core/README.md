@@ -9,8 +9,10 @@ GhostLock compiles each supported frontend/backend/middleware combination as a `
 | Component | Available | Unavailable placeholder |
 | --- | --- | --- |
 | Frontend: startup and handoff | `root_child` | `umh_forward` |
-| Backend: vulnerability and write stages | `cve_2026_43499` | `cve_2026_64560` |
+| Backend: vulnerability and write stages | `cve_2026_43499`, `cve_2026_98260` | `cve_2026_64560` |
 | Middleware: one write's route | `select_stack`, `tcp_zerocopy`, `multicast_waiter` | |
+
+`cve_2026_98260` is direct-route only (`root_child × cve_2026_98260 × direct_98260`): it uses no middleware and its backend owns the whole chain, from preflight to post-run verification.
 
 | File | Responsibility |
 | --- | --- |
@@ -22,6 +24,7 @@ GhostLock compiles each supported frontend/backend/middleware combination as a `
 | [orchestrator.hpp](route/orchestrator.hpp) | `run_orchestrated_pipeline` dispatches each catalogued target to its checked pipeline. |
 | `route/*_route.{h,cpp}` | Route implementations and Android hook bodies. |
 | `session/backend/cve_2026_43499_backend.*` | W1/W2/W3 steps templated on middleware, instantiated for each catalogued route. |
+| `session/backend/cve_2026_98260_backend.*` | Self-contained CVE-2026-98260 chain on the direct route: preflight, asset SHA-256 verification, `run.sh` / `root_stage.sh` orchestration, post-run `su` verification, and a best-effort KernelSU manager reset. |
 
 ## Directories
 

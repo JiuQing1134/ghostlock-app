@@ -121,6 +121,10 @@ class MainActivity : ComponentActivity() {
             GhostlockEffect.OpenShizuku -> packageManager
                 .getLaunchIntentForPackage(SHIZUKU_PACKAGE)
                 ?.let(::startActivity)
+
+            is GhostlockEffect.OpenUrl -> runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, effect.url.toUri()))
+            }
         }
     }
 
@@ -244,6 +248,9 @@ private fun GhostlockRoute(
             override fun onCloseAdvancedOverrides() = viewModel.onCloseAdvancedOverrides()
             override fun onProfileOverrideChanged(path: String, value: String) =
                 viewModel.onProfileOverrideChanged(path, value)
+
+            override fun onInstallKernelSu() = viewModel.onInstallKernelSu()
+            override fun onDismissCve98260() = viewModel.onDismissCve98260()
         },
     )
 }

@@ -2,6 +2,8 @@ package com.ghostlock.app.domain.repository
 
 import com.ghostlock.app.data.ManagerScanner
 import com.ghostlock.app.domain.model.CpuPair
+import com.ghostlock.app.domain.model.Cve98260Issue
+import com.ghostlock.app.domain.model.Cve98260Report
 import com.ghostlock.app.domain.model.DebugSettings
 import com.ghostlock.app.domain.model.KernelSnapshot
 import com.ghostlock.app.domain.model.OffsetCandidate
@@ -120,6 +122,17 @@ interface GhostlockRepository {
     suspend fun runExploit(pair: CpuPair, onLog: (String) -> Unit): Int
 
     suspend fun runExploitWithShizuku(pair: CpuPair, onLog: (String) -> Unit): Int
+
+    /**
+     * Preflight blocker for the CVE-2026-98260 route, or null when nothing is
+     * obviously wrong. Only checks app-visible state (kernel/route/stock
+     * manager/assets/same-boot guard); the shell-side workdir/tracefs checks
+     * run inside the UserService.
+     */
+    suspend fun cve98260PreflightIssue(): Cve98260Issue?
+
+    /** Outcome of the most recent CVE-2026-98260 attempt, or null. */
+    fun lastCve98260Report(): Cve98260Report?
 
     /**
      * The step left `in_progress` by the previous run (usually a kernel panic),

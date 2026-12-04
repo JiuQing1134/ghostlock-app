@@ -5,7 +5,7 @@ English | [简体中文](adding-a-component_ZH.md)
 GhostLock fixes the execution chain at compile time through `Pipeline<Frontend, Backend, Middleware>`:
 
 - **frontend**: startup and handoff. Currently `root_child`; `umh_forward` is a declared but unavailable placeholder.
-- **backend**: exploit primitives and write steps. Currently `cve_2026_43499`; `cve_2026_64560` is an unavailable header-only placeholder.
+- **backend**: exploit primitives and write steps. Currently `cve_2026_43499` (middleware-templated) and `cve_2026_98260` (direct route, no middleware); `cve_2026_64560` is an unavailable header-only placeholder.
 - **middleware**: the route for one write: `select_stack` / `tcp_zerocopy` / `multicast_waiter`.
 
 The following are the sole authorities for component selection, composition, and execution:
@@ -13,13 +13,16 @@ The following are the sole authorities for component selection, composition, and
 - Availability: `frontend_available` / `backend_available` / `middleware_available`. Neither identities nor execution policies carry `available`.
 - Composition and dispatch: `combination_supported(selection)` lists dispatchable triples. `dispatch_target_of(frontend,
   backend, middleware)` gives the dispatch target for a complete combination. Each case in `orchestrator.hpp` locks this down with
-  `static_assert(P::target == …)`. The dispatch key retains the full selection. The current catalog contains only
-  `root_child × cve_2026_43499 × {the three middleware kinds}`. Adding a frontend or backend must also extend the
+  `static_assert(P::target == …)`. The dispatch key retains the full selection. The current catalog contains
+  `root_child × cve_2026_43499 × {the three middleware kinds}` and
+  `root_child × cve_2026_98260 × direct_98260` (direct route; the backend owns the chain and no middleware is
+  involved). Adding a frontend or backend must also extend the
   `DispatchTarget` enum, mapping, and orchestrator branches. Middleware alone must not determine the pipeline.
 - Execution entry point: `Pipeline<F,B,M>::run` in `route/pipeline.hpp` checks `catalogued`,
   `MiddlewarePolicy<M>`, `FrontendExecution<F>`, and `BackendExecution<B,M>` at compile time, and returns `RunResult`.
 - Binding: backend steps are templated on the middleware through `Cve2026_43499Policy::run<M>` / `attack_write<M>`.
   They call static hooks such as `M::w2_fast_repair_prebuild` directly, without a vtable. Hook boundaries use `[[gnu::noinline]]`.
+  `Cve2026_98260Policy` is not middleware-templated; it is instantiated only for the direct route.
 
 Adding a component is an L-level change. First read `design-philosophy.md` and `engineering-standards.md`, produce a plan, and obtain approval.
 Then follow this guide.

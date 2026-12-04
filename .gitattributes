@@ -1,2 +1,13 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# CVE-2026-98260 assets are hash-pinned (ASSETS.md / native preflight); they
+# must stay byte-identical on every checkout.
+app/src/main/assets/cve98260/run.sh text eol=lf
+app/src/main/assets/cve98260/root_stage.sh text eol=lf
+app/src/main/assets/cve98260/lib.sh text eol=lf
+app/src/main/assets/cve98260/clean.sh text eol=lf
+app/src/main/assets/cve98260/ko-syms-6.12.58.txt text eol=lf
+app/src/main/assets/cve98260/ASSETS.md text eol=lf
+app/src/main/assets/cve98260/magicroot binary
+app/src/main/assets/cve98260/libmagicroot.so binary

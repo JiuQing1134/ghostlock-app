@@ -5,6 +5,8 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ghostlock.app.R
+import com.ghostlock.app.data.Cve98260IssueText
+import com.ghostlock.app.data.Cve98260Progress
 import com.ghostlock.app.domain.model.CpuPair
 import com.ghostlock.app.domain.model.KernelSnapshot
 import com.ghostlock.app.domain.model.LogTone
@@ -41,6 +43,7 @@ sealed interface GhostlockEffect {
     data class Toast(val resourceId: Int) : GhostlockEffect
     data class Clipboard(val text: String) : GhostlockEffect
     data class KeepScreenAwake(val enabled: Boolean) : GhostlockEffect
+    data class OpenUrl(val url: String) : GhostlockEffect
     data object OpenShizuku : GhostlockEffect
 }
 
@@ -61,6 +64,9 @@ class GhostlockViewModel(
     private val mutableState = MutableStateFlow(GhostlockUiState())
     private var initialized = false
     private var running = false
+    private val cve98260Progress = Cve98260Progress()
+    @Volatile
+    private var cve98260Active = false
     private val loadKernelSnapshot = LoadKernelSnapshotUseCase(repository)
     private val selectCpuPairUseCase = SelectCpuPairUseCase(repository)
     private val importOffsetsUseCase = ImportOffsetsUseCase(repository)
@@ -120,24 +126,29 @@ class GhostlockViewModel(
         if (w3HintChecked) return
         w3HintChecked = true
         val step = runCatching { repository.lastRunStuckStep() }.getOrNull() ?: return
-        if (state.value.shizukuEnabled) return
+        val isCve98260 = step == "cve98260"
+        /* A 98260 stall is a panic-risk state and is always reported. The W3
+         * hint is pointless when Shizuku is already enabled. */
+        if (state.value.shizukuEnabled && !isCve98260) return
         /* Any interrupted step is reported; only a W3 stall offers Shizuku,
-         * because Shizuku (shell uid, no seccomp) skips exactly that stage. */
+         * because Shizuku (shell uid, no seccomp) skips exactly that stage.
+         * A 98260 stall must not be retried before a reboot. */
         val isW3 = step.startsWith("w3")
         mutableState.update {
             it.copy(
                 dialogVisible = true,
                 dialogType = if (isW3) DialogType.CONFIRM else DialogType.NOTICE,
-                dialogTitleRes = if (isW3) {
-                    R.string.w3_shizuku_hint_title
-                } else {
-                    R.string.run_interrupted_title
+                dialogTitleRes = when {
+                    isW3 -> R.string.w3_shizuku_hint_title
+                    isCve98260 -> R.string.cve98260_interrupted_title
+                    else -> R.string.run_interrupted_title
                 },
-                dialogMessageRes = if (isW3) {
-                    R.string.w3_shizuku_hint_message
-                } else {
-                    R.string.run_interrupted_message
+                dialogMessageRes = when {
+                    isW3 -> R.string.w3_shizuku_hint_message
+                    isCve98260 -> R.string.cve98260_interrupted_message
+                    else -> R.string.run_interrupted_message
                 },
+                dialogConfirmLabelRes = R.string.dialog_dismiss,
             )
         }
     }
@@ -191,9 +202,9 @@ class GhostlockViewModel(
         mutableState.update { it.copy(profileRoute = route) }
     }
 
-    /** index 0 disables the fallback; the rest map to ProfileConfig.Routes. */
+    /** index 0 disables the fallback; the rest map to ProfileConfig.FallbackRoutes. */
     fun onFallbackChanged(index: Int) {
-        val fallback = if (index <= 0) "none" else ProfileConfig.Routes.getOrNull(index - 1)
+        val fallback = if (index <= 0) "none" else ProfileConfig.FallbackRoutes.getOrNull(index - 1)
         val current = state.value.profileFallback
         if (fallback == current || (fallback == "none" && current == null)) return
         mutableState.update { it.copy(profileFallback = fallback) }
@@ -866,6 +877,22 @@ class GhostlockViewModel(
 
     fun onRun() = runExploit()
 
+    /** Opens the stock KernelSU release page when the manager gate failed. */
+    fun onInstallKernelSu() = send(GhostlockEffect.OpenUrl(Cve98260IssueText.KernelSuReleasesUrl))
+
+    /** Hides the current 98260 card; a later refresh may surface a real blocker again. */
+    fun onDismissCve98260() {
+        mutableState.update {
+            it.copy(
+                cve98260Issue = null,
+                cve98260Blocker = null,
+                cve98260Verification = null,
+                cve98260Succeeded = false,
+                cve98260Steps = emptyList(),
+            )
+        }
+    }
+
     /** Explains why the run button is greyed out. */
     fun onProfileInvalid() {
         val state = state.value
@@ -902,7 +929,10 @@ class GhostlockViewModel(
             }
             return
         }
-        val useShizuku = snapshot.shizukuEnabled
+        val direct98260 = state.value.profileRoute == "direct_98260"
+        /* direct_98260 needs the shell domain; never fall back to the app-uid
+         * path even if the user switched the Shizuku toggle off. */
+        val useShizuku = snapshot.shizukuEnabled || direct98260
         if (useShizuku && snapshot.shizukuStatus != ShizukuStatus.READY) {
             onStatusClick()
             return
@@ -910,14 +940,52 @@ class GhostlockViewModel(
         val pair = snapshot.cpuPairs.getOrNull(snapshot.selectedCpuPair) ?: return
         if (!beginOperation()) return
         send(GhostlockEffect.KeepScreenAwake(true))
+        if (direct98260) {
+            cve98260Progress.reset()
+            cve98260Active = true
+            mutableState.update {
+                it.copy(
+                    cve98260Visible = true,
+                    cve98260Steps = cve98260Progress.snapshot(),
+                    cve98260Issue = null,
+                    cve98260Blocker = null,
+                    cve98260Verification = null,
+                    cve98260Succeeded = false,
+                )
+            }
+        }
         appendLog("==== start ${if (useShizuku) "Shizuku/V20" else "base"} ====")
         appendLog("cpu pair: ${snapshot.cpuPairLabels.getOrElse(snapshot.selectedCpuPair) { pair.toString() }}")
         viewModelScope.launch(Dispatchers.IO) {
+            var exitCode: Int? = null
             try {
                 val code = runExploitUseCase(pair, useShizuku, ::appendLog)
+                exitCode = code
                 appendLog(if (code == 0) "result: exploit completed" else "result: exploit failed (exit code=$code)")
                 appendLog("exit code=$code")
             } finally {
+                if (direct98260) {
+                    val report = runCatching { repository.lastCve98260Report() }.getOrNull()
+                    val finalCode = exitCode ?: 1
+                    cve98260Progress.finish(finalCode, report)
+                    mutableState.update {
+                        it.copy(
+                            cve98260Steps = cve98260Progress.snapshot(),
+                            cve98260Issue = report?.issue
+                                ?: if (finalCode != 0 && report == null) {
+                                    com.ghostlock.app.domain.model.Cve98260Issue(
+                                        "chain_failed",
+                                        "exit=$finalCode",
+                                    )
+                                } else {
+                                    null
+                                },
+                            cve98260Verification = report?.verification,
+                            cve98260Succeeded = report?.success == true,
+                        )
+                    }
+                }
+                cve98260Active = false
                 endOperation()
                 send(GhostlockEffect.KeepScreenAwake(false))
             }
@@ -1073,6 +1141,14 @@ class GhostlockViewModel(
                 ?: return@withContext null
             runCatching { profileController.load(snapshot.kernelRelease, pair) }.getOrNull()
         }
+        val direct98260 = loaded?.route == "direct_98260"
+        val cve98260Blocker = if (direct98260 && !state.value.running) {
+            withContext(Dispatchers.IO) {
+                runCatching { repository.cve98260PreflightIssue() }.getOrNull()
+            }
+        } else {
+            null
+        }
         kernelSnapshot = snapshot
         mutableState.update {
             it.copy(
@@ -1088,8 +1164,17 @@ class GhostlockViewModel(
                 shizukuStatus = snapshot.shizukuStatus,
                 profileInvalidPaths = loaded?.invalidPaths ?: emptySet(),
                 executionHasProfile = loaded?.hasProfile ?: false,
+                /* Do not clobber an unsaved route draft from the editor. */
+                profileRoute = if (it.profileOverrideVisible) it.profileRoute else loaded?.route,
+                profileFallback = if (it.profileOverrideVisible) {
+                    it.profileFallback
+                } else {
+                    loaded?.fallbackTo
+                },
                 customCpuPair = loaded?.let(::customCpuPairOf),
                 selectedManagerPackage = repository.selectedManagerPackage(),
+                cve98260Visible = direct98260,
+                cve98260Blocker = cve98260Blocker,
             )
         }
     }
@@ -1490,6 +1575,9 @@ class GhostlockViewModel(
     }
 
     private fun appendLog(line: String) {
+        if (cve98260Active && cve98260Progress.feed(line)) {
+            mutableState.update { it.copy(cve98260Steps = cve98260Progress.snapshot()) }
+        }
         /* The final result lines are Kotlin-side; tag them so they read as <k>. */
         val tagged = if (line.startsWith("result:")) "<k> $line" else line
         val entry = formatLog(tagged)

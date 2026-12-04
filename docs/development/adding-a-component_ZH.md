@@ -5,7 +5,7 @@
 GhostLock 的执行链由 `Pipeline<Frontend, Backend, Middleware>` 在编译期固定：
 
 - **frontend**：启动/交接（当前 `root_child`；`umh_forward` 为声明但不可用的占位）；
-- **backend**：漏洞原语与写入步骤（当前 `cve_2026_43499`；`cve_2026_64560` 为纯头占位，不可用）；
+- **backend**：漏洞原语与写入步骤（当前 `cve_2026_43499`（模板化在 middleware 上）与 `cve_2026_98260`（直连 route，不使用 middleware）；`cve_2026_64560` 为纯头占位，不可用）；
 - **middleware**：一次写的 route（`select_stack` / `tcp_zerocopy` / `multicast_waiter`）。
 
 组件如何被选择、组合与执行，由以下唯一权威决定：
@@ -14,13 +14,16 @@ GhostLock 的执行链由 `Pipeline<Frontend, Backend, Middleware>` 在编译期
   都不携带 `available`。
 - 组合与分派：`combination_supported(selection)` 列出可派发三元组；`dispatch_target_of(frontend,
   backend, middleware)` 给出完整组合的分派目标；`orchestrator.hpp` 的每个 case 用
-  `static_assert(P::target == …)` 锁定。分派键保留完整选择：当前目录只有
-  `root_child × cve_2026_43499 × {三种 middleware}`。新增 frontend 或 backend 时必须同时扩展
+  `static_assert(P::target == …)` 锁定。分派键保留完整选择：当前目录有
+  `root_child × cve_2026_43499 × {三种 middleware}` 和
+  `root_child × cve_2026_98260 × direct_98260`（直连 route，链路由 backend 自己完成，不涉及 middleware）。
+  新增 frontend 或 backend 时必须同时扩展
   `DispatchTarget` 枚举、映射与 orchestrator 分支，不能只按 middleware 决定 pipeline。
 - 执行入口：`route/pipeline.hpp` 的 `Pipeline<F,B,M>::run`，编译期校验 `catalogued`、
   `MiddlewarePolicy<M>`、`FrontendExecution<F>` 与 `BackendExecution<B,M>`，返回 `RunResult`。
 - 绑定方式：backend 步骤模板化在 middleware 上（`Cve2026_43499Policy::run<M>` / `attack_write<M>`），
   以 `M::w2_fast_repair_prebuild` 等静态 hook 直接调用，无虚表；hook 边界 `[[gnu::noinline]]`。
+  `Cve2026_98260Policy` 不模板化在 middleware 上，只为直连 route 实例化。
 
 新增组件属 L 级改动：先读 [`design-philosophy_ZH.md`](design-philosophy_ZH.md) 与 [`engineering-standards_ZH.md`](engineering-standards_ZH.md)，产出计划并获认可，
 再按本文改动。

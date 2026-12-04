@@ -176,6 +176,39 @@ int32_t main(void) {
         assert(parsed.geometry.mcast_buffer_size.value_or(0) == 264);
     }
 
+    /* ---- direct_98260: route 4 pairs with backend id 3 on the wire. ---- */
+    {
+        profile::kernel_offsets direct = {};
+        direct.uname_r = "6.12.58-direct-test";
+        direct.route = ghostlock::profile::kRouteDirect98260;
+        char buffer[8192];
+        const int32_t size = binary_profile::serialize(&direct, buffer, sizeof(buffer));
+        assert(size > 0);
+        binary_profile::component_ids ids{};
+        assert(binary_profile::parse(
+                   std::string_view(buffer, static_cast<size_t>(size)), &parsed,
+                   release, sizeof(release), &ids) == 0);
+        assert(parsed.route == ghostlock::profile::kRouteDirect98260);
+        assert(ids.backend == binary_profile::kBackendCve202698260);
+        assert(ids.middleware == ghostlock::profile::kRouteDirect98260);
+
+        /* The codec rejects a route/backend mismatch even though both ids are
+         * individually known. */
+        assert(parse_doc(build_doc(ghostlock::profile::kRouteDirect98260, "d", {},
+                                   binary_profile::kFrontendRootChild,
+                                   binary_profile::kBackendCve202643499),
+                         &parsed, release, sizeof(release)) == -1);
+        assert(parse_doc(build_doc(ghostlock::profile::kRouteSelectStack, "s", {},
+                                   binary_profile::kFrontendRootChild,
+                                   binary_profile::kBackendCve202698260),
+                         &parsed, release, sizeof(release)) == -1);
+        /* The matching pair decodes. */
+        assert(parse_doc(build_doc(ghostlock::profile::kRouteDirect98260, "d", {},
+                                   binary_profile::kFrontendRootChild,
+                                   binary_profile::kBackendCve202698260),
+                         &parsed, release, sizeof(release)) == 0);
+    }
+
     /* ---- Header bytes: magic, version 2, middleware id, release. ---- */
     {
         char buffer[8192];
@@ -270,7 +303,7 @@ int32_t main(void) {
             doc[5] = static_cast<char>(version >> 8);
             assert(parse_doc(doc, &parsed, release, sizeof(release)) == -1);
         }
-        for (int route : {0, 4, 99}) {
+        for (int route : {0, 99}) {
             const std::string doc = build_doc(static_cast<uint8_t>(route), "r", {});
             assert(parse_doc(doc, &parsed, release, sizeof(release)) == -1);
         }

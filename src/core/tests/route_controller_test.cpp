@@ -93,6 +93,22 @@ int32_t main(void) {
     assert(status.code == ghostlock::route::ROUTE_DIRTY_FAILURE);
     assert(tcp_calls == 1 && select_calls == 0 && !controller.fallback_used);
 
+    /* direct_98260 is a whole-chain backend route, not a futex middleware:
+     * the controller must never dispatch a PI write for it. */
+    profile::kernel_offsets direct_values = {
+        .route = ghostlock::profile::kRouteDirect98260,
+    };
+    ghostlock::profile::TargetProfile direct_profile =
+        ghostlock::profile::TargetProfile::from(&direct_values);
+    controller.init(&race, &direct_profile);
+    reset_stubs((ghostlock::route::RouteStatus)
+    {
+        .code = ghostlock::route::ROUTE_OK,
+    });
+    status = controller.execute(&request);
+    assert(status.code == ghostlock::route::ROUTE_UNSUPPORTED);
+    assert(tcp_calls == 0 && select_calls == 0 && !controller.fallback_used);
+
     puts("route_controller_test: ok");
     return 0;
 }

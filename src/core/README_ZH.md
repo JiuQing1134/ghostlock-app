@@ -9,8 +9,10 @@ GhostLock 将每个受支持的 frontend、backend 和 middleware 组合编译�
 | 组件 | 可用实现 | 不可用的占位实现 |
 | --- | --- | --- |
 | Frontend：启动与 handoff | `root_child` | `umh_forward` |
-| Backend：漏洞原语与写入阶段 | `cve_2026_43499` | `cve_2026_64560` |
+| Backend：漏洞原语与写入阶段 | `cve_2026_43499`、`cve_2026_98260` | `cve_2026_64560` |
 | Middleware：一次写入的 route | `select_stack`、`tcp_zerocopy`、`multicast_waiter` | |
+
+`cve_2026_98260` 仅走直连 route（`root_child × cve_2026_98260 × direct_98260`）：不使用 middleware，整条链路（预检到运行后复核）都由该 backend 自己完成。
 
 | 文件 | 职责 |
 | --- | --- |
@@ -22,6 +24,7 @@ GhostLock 将每个受支持的 frontend、backend 和 middleware 组合编译�
 | [orchestrator.hpp](route/orchestrator.hpp) | `run_orchestrated_pipeline` 将每个已登记目标分派到经过检查的 pipeline。 |
 | `route/*_route.{h,cpp}` | Route 实现与 Android hook 实现。 |
 | `session/backend/cve_2026_43499_backend.*` | 模板化在 middleware 上的 W1/W2/W3 步骤，为每个已登记 route 实例化。 |
+| `session/backend/cve_2026_98260_backend.*` | 直连 route 上的自包含 CVE-2026-98260 链路：预检、资产 SHA-256 校验、`run.sh` / `root_stage.sh` 编排、运行后 `su` 复核，以及尽力而为的 KernelSU 管理器重启。 |
 
 ## 目录
 

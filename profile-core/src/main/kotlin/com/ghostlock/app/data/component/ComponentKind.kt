@@ -21,10 +21,12 @@ enum class FrontendKind(val wire: Int, val token: String) {
 enum class BackendKind(val wire: Int, val token: String) {
     Cve2026_43499(1, "cve_2026_43499"),
     Cve2026_64560(2, "cve_2026_64560"),
+    Cve2026_98260(3, "cve_2026_98260"),
 }
 
 /** Availability is owned here for the App, mirroring the native catalog. */
 object ComponentAvailability {
     fun frontendAvailable(kind: FrontendKind): Boolean = kind == FrontendKind.RootChild
-    fun backendAvailable(kind: BackendKind): Boolean = kind == BackendKind.Cve2026_43499
+    fun backendAvailable(kind: BackendKind): Boolean =
+        kind == BackendKind.Cve2026_43499 || kind == BackendKind.Cve2026_98260
 }

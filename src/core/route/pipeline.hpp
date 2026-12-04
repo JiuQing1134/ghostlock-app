@@ -8,6 +8,8 @@
 #include "session/exploit_session.hpp"
 #include "session/stage_types.hpp"
 
+#include <concepts>
+
 namespace ghostlock::runtime {
     /* Pipeline terminal outcome (Batch 4 review P3). Completed = the selected
      * pipeline ran to the end; DiagnosticStop = a stage decided the objective
@@ -41,6 +43,20 @@ namespace ghostlock::runtime {
         return combination_supported(
             ComponentSelection{Frontend::kind, Backend::kind, Middleware::kind});
     }
+
+    /* Backends that own the terminal handoff declare
+     * `hands_off_to_frontend = false` (the 98260 backend runs the staged
+     * run.sh/root_stage.sh KernelSU bootstrap itself and has no VictimChain to
+     * pass). A backend that does not declare the capability keeps the legacy
+     * behaviour: run() returning Continue hands the chain to the frontend. */
+    template <class B>
+    inline constexpr bool backend_hands_off_to_frontend = [] {
+        if constexpr (requires { B::hands_off_to_frontend; }) {
+            return static_cast<bool>(B::hands_off_to_frontend);
+        } else {
+            return true;
+        }
+    }();
 
     /* Batch 4 pipeline composition. The type fixes one catalogued combination:
      * instantiating it for an uncatalogued tuple fails the static_assert, and
@@ -81,6 +97,12 @@ namespace ghostlock::runtime {
                     return RunResult{.code = RunCode::DiagnosticStop, .stage = RunStage::Backend};
                 case session::StageResult::Continue:
                     break;
+            }
+            if constexpr (!backend_hands_off_to_frontend<Backend>) {
+                /* The backend already completed the terminal objective (the
+                 * 98260 chain installs and verifies KernelSU itself), so there
+                 * is no victim chain to hand over. */
+                return RunResult{.code = RunCode::Completed, .stage = RunStage::Backend};
             }
             switch (Frontend::run(exploit_session, chain)) {
                 case session::StageResult::Failed:

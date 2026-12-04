@@ -6,6 +6,7 @@
 #include "route/route_policy.hpp"
 #include "session/backend/cve_2026_43499_backend.hpp"
 #include "session/backend/cve_2026_64560_backend.hpp"
+#include "session/backend/cve_2026_98260_backend.hpp"
 #include "session/root_child_frontend.hpp"
 
 #include <cassert>
@@ -17,15 +18,23 @@ int32_t main(void) {
     using runtime::BackendExecution;
     using runtime::BackendIdentity;
 
-    /* Identity: both declared backends carry a stable id. */
+    /* Identity: all declared backends carry a stable id. */
     static_assert(BackendIdentity<runtime::backend::Cve2026_43499>);
     static_assert(BackendIdentity<runtime::backend::Cve2026_64560>);
+    static_assert(BackendIdentity<runtime::backend::Cve2026_98260>);
 
-    /* Execution: the available backend provides steps for every catalogued
-     * middleware; the placeholder provides none. */
+    /* Execution: the available backends provide steps for their catalogued
+     * middleware; the placeholder provides none. The 98260 policy is
+     * constrained to the direct route. */
     static_assert(BackendExecution<session::backend::Cve2026_43499Policy, route::SelectPolicy>);
     static_assert(BackendExecution<session::backend::Cve2026_43499Policy, route::TcpPolicy>);
     static_assert(BackendExecution<session::backend::Cve2026_43499Policy, route::MulticastPolicy>);
+    static_assert(BackendExecution<session::backend::Cve2026_98260Policy,
+                                   route::Direct98260Policy>);
+    static_assert(!BackendExecution<session::backend::Cve2026_98260Policy, route::SelectPolicy>);
+    static_assert(!BackendExecution<session::backend::Cve2026_98260Policy, route::TcpPolicy>);
+    static_assert(!BackendExecution<session::backend::Cve2026_98260Policy,
+                                    route::MulticastPolicy>);
     static_assert(!BackendExecution<session::backend::Cve2026_64560Policy, route::SelectPolicy>);
     static_assert(!BackendExecution<session::backend::Cve2026_64560Policy, route::TcpPolicy>);
     static_assert(!BackendExecution<session::backend::Cve2026_64560Policy, route::MulticastPolicy>);
@@ -35,6 +44,8 @@ int32_t main(void) {
                   runtime::backend::Cve2026_43499::kind);
     static_assert(session::backend::Cve2026_64560Policy::kind ==
                   runtime::backend::Cve2026_64560::kind);
+    static_assert(session::backend::Cve2026_98260Policy::kind ==
+                  runtime::backend::Cve2026_98260::kind);
 
     /* Pipeline is the composition entry: it enforces the backend execution
      * contract and wires the middleware policy to its dispatch target. */
@@ -47,14 +58,22 @@ int32_t main(void) {
     using MulticastPipeline = runtime::Pipeline<session::frontend::RootChildPolicy,
                                                 session::backend::Cve2026_43499Policy,
                                                 route::MulticastPolicy>;
+    using DirectPipeline = runtime::Pipeline<session::frontend::RootChildPolicy,
+                                             session::backend::Cve2026_98260Policy,
+                                             route::Direct98260Policy>;
     static_assert(SelectPipeline::catalogued && TcpPipeline::catalogued &&
-                  MulticastPipeline::catalogued);
+                  MulticastPipeline::catalogued && DirectPipeline::catalogued);
     static_assert(SelectPipeline::target ==
                   runtime::DispatchTarget::RootChild_Cve43499_SelectStack);
     static_assert(TcpPipeline::target ==
                   runtime::DispatchTarget::RootChild_Cve43499_TcpZerocopy);
     static_assert(MulticastPipeline::target ==
                   runtime::DispatchTarget::RootChild_Cve43499_MulticastWaiter);
+    static_assert(DirectPipeline::target ==
+                  runtime::DispatchTarget::RootChild_Cve98260_Direct);
+    static_assert(!session::backend::Cve2026_98260Policy::hands_off_to_frontend);
+    static_assert(runtime::backend_hands_off_to_frontend<session::backend::Cve2026_43499Policy>);
+    static_assert(!runtime::backend_hands_off_to_frontend<session::backend::Cve2026_98260Policy>);
 
     /* The frontend contract is symmetric with the backend one: identity plus
      * the terminal step for an available frontend. */
@@ -70,7 +89,7 @@ int32_t main(void) {
         known++;
         assert(runtime::backend_name(B::kind) != "");
     });
-    assert(known == 2);
+    assert(known == 3);
     int32_t frontends = 0;
     runtime::for_each_frontend([&]<class F>() {
         frontends++;
@@ -79,7 +98,9 @@ int32_t main(void) {
     assert(frontends == 2);
     assert(runtime::backend_available(runtime::backend::Cve2026_43499::kind));
     assert(!runtime::backend_available(runtime::backend::Cve2026_64560::kind));
+    assert(runtime::backend_available(runtime::backend::Cve2026_98260::kind));
     assert(runtime::backend_name(runtime::backend::Cve2026_64560::kind) == "cve_2026_64560");
+    assert(runtime::backend_name(runtime::backend::Cve2026_98260::kind) == "cve_2026_98260");
 
     puts("backend_contract_test: ok");
     return 0;

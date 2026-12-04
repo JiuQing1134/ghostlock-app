@@ -139,6 +139,13 @@ private fun ProfileHintBanner(
     }
 }
 
+/** Human-readable route name for the selector; tokens stay the wire keys. */
+@Composable
+private fun routeDisplayName(route: String): String = when (route) {
+    "direct_98260" -> stringResource(R.string.route_direct_98260)
+    else -> route
+}
+
 /**
  * Advanced screen: offsets tooling, parameter overrides and the debug-only
  * log export switches. Debug preferences are hidden in release builds.
@@ -950,7 +957,8 @@ internal fun AdvancedOverrideScreen(
                     Column {
                         OverlaySpinnerPreference(
                             title = stringResource(R.string.route_label),
-                            items = (listOf(stringResource(R.string.route_auto)) + ProfileConfig.Routes)
+                            items = (listOf(stringResource(R.string.route_auto)) +
+                                ProfileConfig.Routes.map { routeDisplayName(it) })
                                 .map { DropdownItem(icon = null, title = it) },
                             selectedIndex = ProfileConfig.Routes.indexOf(state.profileRoute) + 1,
                             showValue = true,
@@ -958,13 +966,22 @@ internal fun AdvancedOverrideScreen(
                         )
                         OverlaySpinnerPreference(
                             title = stringResource(R.string.fallback_label),
-                            items = (listOf(stringResource(R.string.fallback_none)) + ProfileConfig.Routes)
+                            items = (listOf(stringResource(R.string.fallback_none)) +
+                                ProfileConfig.FallbackRoutes)
                                 .map { DropdownItem(icon = null, title = it) },
-                            selectedIndex = ProfileConfig.Routes.indexOf(state.profileFallback) + 1,
+                            selectedIndex = ProfileConfig.FallbackRoutes.indexOf(state.profileFallback) + 1,
                             showValue = true,
                             onSelectedIndexChange = actions::onFallbackChanged,
                         )
                     }
+                }
+            }
+            if (state.profileRoute == "direct_98260") {
+                item(key = "direct-98260-hint") {
+                    ProfileHintBanner(
+                        text = stringResource(R.string.route_direct_98260_hint),
+                        modifier = Modifier.preferencePageItem(),
+                    )
                 }
             }
             item(key = "release") {

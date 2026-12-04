@@ -19,6 +19,7 @@ class ComponentKindTest {
     fun `backend ids match the native wire values`() {
         assertEquals(1, BackendKind.Cve2026_43499.wire)
         assertEquals(2, BackendKind.Cve2026_64560.wire)
+        assertEquals(3, BackendKind.Cve2026_98260.wire)
     }
 
     @Test
@@ -27,5 +28,6 @@ class ComponentKindTest {
         assertFalse(ComponentAvailability.frontendAvailable(FrontendKind.UmhForward))
         assertTrue(ComponentAvailability.backendAvailable(BackendKind.Cve2026_43499))
         assertFalse(ComponentAvailability.backendAvailable(BackendKind.Cve2026_64560))
+        assertTrue(ComponentAvailability.backendAvailable(BackendKind.Cve2026_98260))
     }
 }

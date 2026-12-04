@@ -59,8 +59,12 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ghostlock.app.R
+import com.ghostlock.app.data.Cve98260IssueText
 import com.ghostlock.app.data.ManagerScanner
 import com.ghostlock.app.domain.model.CpuPair
+import com.ghostlock.app.domain.model.Cve98260Issue
+import com.ghostlock.app.domain.model.Cve98260RunStep
+import com.ghostlock.app.domain.model.Cve98260Verification
 import com.ghostlock.app.domain.model.ExecutionFieldValue
 import com.ghostlock.app.domain.model.ProfileFieldNode
 import com.ghostlock.app.domain.model.ShizukuStatus
@@ -177,6 +181,16 @@ data class GhostlockUiState(
     val managerCandidates: List<ManagerScanner.Candidate> = emptyList(),
     val selectedManagerPackage: String? = null,
     val managerPickerVisible: Boolean = false,
+    /* CVE-2026-98260 (direct_98260) run surface. All fields stay hidden for
+     * the 43499 routes, so their UI is unchanged. */
+    val cve98260Visible: Boolean = false,
+    val cve98260Steps: List<Cve98260RunStep> = emptyList(),
+    /** Blocker from the last run (or its preflight). */
+    val cve98260Issue: Cve98260Issue? = null,
+    /** Proactive blocker detected while refreshing the device state. */
+    val cve98260Blocker: Cve98260Issue? = null,
+    val cve98260Verification: Cve98260Verification? = null,
+    val cve98260Succeeded: Boolean = false,
 )
 
 enum class DialogType { NONE, LIST, INPUT, CONFIRM, NOTICE }
@@ -246,6 +260,8 @@ interface GhostlockActions {
     fun onOpenAdvancedOverrides()
     fun onCloseAdvancedOverrides()
     fun onProfileOverrideChanged(path: String, value: String)
+    fun onInstallKernelSu()
+    fun onDismissCve98260()
 }
 
 internal sealed interface GhostlockScreen : NavKey {
@@ -809,7 +825,8 @@ private fun MainContent(
                 running = state.running,
                 supported = state.kernelSupported &&
                         state.executionHasProfile &&
-                        (!state.shizukuEnabled ||
+                        (state.profileRoute == "direct_98260" ||
+                                !state.shizukuEnabled ||
                                 state.shizukuStatus == ShizukuStatus.READY),
                 profileValid = state.profileInvalidPaths.isEmpty(),
                 labelRes = R.string.action_run,
@@ -834,10 +851,20 @@ private fun ControlPanel(
             profileValid = state.profileInvalidPaths.isEmpty(),
             shizukuEnabled = state.shizukuEnabled,
             shizukuStatus = state.shizukuStatus,
+            direct98260 = state.profileRoute == "direct_98260",
             onParametersClick = actions::onOpenParameters,
             onShizukuClick = actions::onStatusClick,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (state.cve98260Visible) {
+            Cve98260StatusCard(
+                state = state,
+                actions = actions,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+            )
+        }
         DeviceInfoCard(
             deviceName = state.deviceName,
             socName = state.socName,
@@ -920,6 +947,7 @@ private fun ActivationStatusCard(
     onParametersClick: () -> Unit,
     onShizukuClick: () -> Unit,
     modifier: Modifier = Modifier,
+    direct98260: Boolean = false,
 ) {
     val accessReady = !shizukuEnabled || shizukuStatus == ShizukuStatus.READY
     val ready = supported && profileAvailable && profileValid && accessReady
@@ -1015,8 +1043,229 @@ private fun ActivationStatusCard(
                     text = stringResource(summary),
                     fontSize = 15.sp,
                 )
+                if (direct98260) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.route_direct_98260_hint),
+                        fontSize = 13.sp,
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun Cve98260StatusCard(
+    state: GhostlockUiState,
+    actions: GhostlockActions,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val issue = state.cve98260Issue
+        ?: if (!state.running && !state.cve98260Succeeded) state.cve98260Blocker else null
+    when {
+        issue != null -> Card(modifier = modifier, insideMargin = PaddingValues(16.dp)) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.cve98260_error_title),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.error,
+                )
+                Text(
+                    text = Cve98260IssueText.message(context, issue),
+                    modifier = Modifier.padding(top = 6.dp),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                if (Cve98260IssueText.rebootRequired(issue.code)) {
+                    Text(
+                        text = stringResource(R.string.cve98260_reboot_required),
+                        modifier = Modifier.padding(top = 6.dp),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.error,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    if (Cve98260IssueText.installManagerSuggested(issue.code)) {
+                        TextButton(
+                            text = stringResource(R.string.cve98260_action_install_manager),
+                            onClick = actions::onInstallKernelSu,
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                    }
+                    TextButton(
+                        text = stringResource(R.string.cve98260_action_dismiss),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        onClick = actions::onDismissCve98260,
+                    )
+                }
+            }
+        }
+
+        state.cve98260Succeeded -> Card(
+            modifier = modifier,
+            insideMargin = PaddingValues(16.dp),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.cve98260_success_title),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.primary,
+                )
+                Text(
+                    text = stringResource(R.string.cve98260_success_summary),
+                    modifier = Modifier.padding(top = 4.dp),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                val verification = state.cve98260Verification
+                if (verification != null) {
+                    Cve98260VerificationRow(R.string.cve98260_verify_uid, verification.uid.ifEmpty { "?" })
+                    Cve98260VerificationRow(
+                        R.string.cve98260_verify_context,
+                        verification.context.ifEmpty { "?" },
+                    )
+                    Cve98260VerificationRow(
+                        R.string.cve98260_verify_selinux,
+                        verification.selinux.ifEmpty { "?" },
+                    )
+                    Cve98260VerificationRow(
+                        R.string.cve98260_verify_module,
+                        stringResource(
+                            if (verification.moduleLive) R.string.cve98260_present
+                            else R.string.cve98260_missing,
+                        ),
+                    )
+                    Cve98260VerificationRow(
+                        R.string.cve98260_verify_manager,
+                        stringResource(
+                            if (verification.managerInstalled) R.string.cve98260_present
+                            else R.string.cve98260_missing,
+                        ),
+                    )
+                    Cve98260VerificationRow(
+                        R.string.cve98260_verify_ksud,
+                        stringResource(
+                            if (verification.ksudInstalled) R.string.cve98260_present
+                            else R.string.cve98260_missing,
+                        ),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.cve98260_success_warning),
+                    modifier = Modifier.padding(top = 10.dp),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.error,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        text = stringResource(R.string.cve98260_action_dismiss),
+                        onClick = actions::onDismissCve98260,
+                    )
+                }
+            }
+        }
+
+        state.cve98260Steps.isNotEmpty() -> Card(
+            modifier = modifier,
+            insideMargin = PaddingValues(16.dp),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.cve98260_progress_title),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                state.cve98260Steps.forEach { step ->
+                    Cve98260StepRow(step)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Cve98260VerificationRow(labelRes: Int, value: String) {
+    Row(modifier = Modifier.padding(top = 4.dp)) {
+        Text(
+            text = stringResource(labelRes),
+            fontSize = 13.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = value,
+            fontSize = 13.sp,
+            color = MiuixTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun Cve98260StepRow(step: Cve98260RunStep) {
+    val (symbol, color) = when (step.state) {
+        Cve98260ProgressStates.Done -> "✓" to MiuixTheme.colorScheme.primary
+        Cve98260ProgressStates.Running -> "…" to MiuixTheme.colorScheme.error
+        Cve98260ProgressStates.Failed -> "✗" to MiuixTheme.colorScheme.error
+        else -> "·" to MiuixTheme.colorScheme.onSurfaceVariantSummary
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = symbol, fontSize = 14.sp, color = color)
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = stringResource(Cve98260StepLabels.labelRes(step.phase)),
+            fontSize = 14.sp,
+            color = if (step.state == Cve98260ProgressStates.Pending) {
+                MiuixTheme.colorScheme.onSurfaceVariantSummary
+            } else {
+                MiuixTheme.colorScheme.onSurface
+            },
+            modifier = Modifier.weight(1f),
+        )
+        if (step.total > 0) {
+            Text(
+                text = "${step.progress}/${step.total}",
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+    }
+}
+
+private object Cve98260ProgressStates {
+    const val Pending = "pending"
+    const val Running = "running"
+    const val Done = "done"
+    const val Failed = "failed"
+}
+
+private object Cve98260StepLabels {
+    fun labelRes(phase: String): Int = when (phase) {
+        "preflight" -> R.string.cve98260_step_preflight
+        "tracefs" -> R.string.cve98260_step_tracefs
+        "race" -> R.string.cve98260_step_race
+        "ko_patch" -> R.string.cve98260_step_ko_patch
+        "finit_module" -> R.string.cve98260_step_finit_module
+        "root_stage" -> R.string.cve98260_step_root_stage
+        else -> R.string.cve98260_step_verify
     }
 }
 

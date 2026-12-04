@@ -3,6 +3,10 @@ package com.ghostlock.app.shizuku
 import android.content.Context
 import android.os.Process
 import androidx.annotation.Keep
+import com.ghostlock.app.data.Cve98260Assets
+import com.ghostlock.app.data.Cve98260IssueText
+import com.ghostlock.app.data.Cve98260Preflight
+import com.ghostlock.app.data.Cve98260RunObserver
 import com.ghostlock.app.data.ManagerScanner
 import com.ghostlock.app.data.NativeProfileDocument
 import java.io.File
@@ -96,6 +100,46 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                 } else {
                     profileBlob
                 }
+                val direct98260 = Cve98260Assets.isDirect98260(effectiveBlob)
+                if (direct98260) {
+                    val abort = { issue: com.ghostlock.app.domain.model.Cve98260Issue ->
+                        runCatching {
+                            callback.onLog("<s> error: ${Cve98260IssueText.message(context, issue)}")
+                        }
+                        runCatching { callback.onLog(Cve98260RunObserver.issueLine(issue)) }
+                        1
+                    }
+                    /* Shell-side gates: writable work dir, free space, tracefs
+                     * and a PARKED marker from this boot. No native yet. */
+                    val environment = Cve98260Preflight.evaluateShell(workDir)
+                    if (environment.isNotEmpty()) {
+                        environment.forEach { abort(it) }
+                        return@runCatching 1
+                    }
+                    Cve98260Preflight.managerIssue(context)?.let { issue ->
+                        abort(issue)
+                        return@runCatching 1
+                    }
+                    callback.onLog(
+                        "<s> staging cve98260 assets into ${workDir.absolutePath}/${Cve98260Assets.Directory}",
+                    )
+                    when (val staged = Cve98260Assets.stage(context, workDir)) {
+                        is Cve98260Assets.StageResult.Failed -> {
+                            abort(staged.issue)
+                            return@runCatching 1
+                        }
+
+                        Cve98260Assets.StageResult.Staged ->
+                            callback.onLog("<s> cve98260 assets staged and verified")
+
+                        Cve98260Assets.StageResult.Unchanged ->
+                            callback.onLog("<s> cve98260 assets verified (unchanged)")
+                    }
+                    Cve98260Assets.verifyStaged(workDir)?.let { issue ->
+                        abort(issue)
+                        return@runCatching 1
+                    }
+                }
                 val argv = mutableListOf(
                     binary.absolutePath,
                     "--ghostlock-app-call",
@@ -151,6 +195,16 @@ class GhostlockUserService(private val context: Context) : IGhostlockUserService
                         }
                         val exitCode = process.waitFor()
                         callback.onLog("<b> native exited code=$exitCode")
+                        if (direct98260 && exitCode == 0) {
+                            /* Trust but verify: DONE alone is not the success
+                             * criterion; prove uid 0 / ksu context / module. */
+                            runCatching { Cve98260Verify.collect(context) }.getOrNull()
+                                ?.let { verification ->
+                                    runCatching {
+                                        callback.onLog(Cve98260Verify.format(verification))
+                                    }
+                                }
+                        }
                         Thread.sleep(200)
                         tailer.interrupt()
                         tailer.join(1000)

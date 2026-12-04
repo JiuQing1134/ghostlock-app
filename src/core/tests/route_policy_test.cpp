@@ -65,6 +65,7 @@ int32_t main(void) {
     static_assert(SelectPolicy::kind == RouteKind::SelectStack);
     static_assert(TcpPolicy::kind == RouteKind::TcpZerocopy);
     static_assert(MulticastPolicy::kind == RouteKind::MulticastWaiter);
+    static_assert(Direct98260Policy::kind == RouteKind::Direct98260);
 
     static_assert(!SelectPolicy::multicast && !SelectPolicy::w2_fast_repair &&
                   !SelectPolicy::w3_exact_target && !SelectPolicy::tcp_payload_layout &&
@@ -75,21 +76,38 @@ int32_t main(void) {
     static_assert(MulticastPolicy::multicast && MulticastPolicy::w2_fast_repair &&
                   !MulticastPolicy::w3_exact_target && !MulticastPolicy::tcp_payload_layout &&
                   !MulticastPolicy::allows_fallback);
+    /* The direct route is not a futex middleware: every capability is the
+     * neutral default, and it is deliberately not in RoutePolicyList. */
+    static_assert(!Direct98260Policy::multicast && !Direct98260Policy::w2_fast_repair &&
+                  !Direct98260Policy::w3_exact_target &&
+                  !Direct98260Policy::tcp_payload_layout &&
+                  !Direct98260Policy::allows_fallback);
 
     /* Every policy satisfies the registry concept. */
     static_assert(RoutePolicy<SelectPolicy> && RoutePolicy<TcpPolicy> &&
-                  RoutePolicy<MulticastPolicy>);
+                  RoutePolicy<MulticastPolicy> && RoutePolicy<Direct98260Policy>);
+    static_assert(MiddlewarePolicy<Direct98260Policy>);
 
     const profile::TargetProfile select_profile = profile_with(profile::kRouteSelectStack, 0);
     const profile::TargetProfile tcp_profile = profile_with(profile::kRouteTcpZerocopy, 0);
     const profile::TargetProfile mcast_profile = profile_with(profile::kRouteMulticastWaiter, 0);
+    const profile::TargetProfile direct_profile = profile_with(profile::kRouteDirect98260, 0);
     const profile::TargetProfile auto_profile = profile_with(profile::kRouteAuto, 0);
 
     assert(SelectPolicy::supported(select_profile) && !SelectPolicy::supported(tcp_profile));
     assert(TcpPolicy::supported(tcp_profile) && !TcpPolicy::supported(mcast_profile));
     assert(MulticastPolicy::supported(mcast_profile) && !MulticastPolicy::supported(select_profile));
+    assert(Direct98260Policy::supported(direct_profile));
+    assert(!SelectPolicy::supported(direct_profile) && !TcpPolicy::supported(direct_profile) &&
+           !MulticastPolicy::supported(direct_profile));
     assert(!SelectPolicy::supported(auto_profile) && !TcpPolicy::supported(auto_profile) &&
-           !MulticastPolicy::supported(auto_profile));
+           !MulticastPolicy::supported(auto_profile) &&
+           !Direct98260Policy::supported(auto_profile));
+
+    /* The direct route stays out of the registered middleware list, so the
+     * 43499 PI dispatch never acquires a fourth branch; no registered policy
+     * claims it and it needs no post-race disarm. */
+    assert(!route_needs_ghost_disarm(direct_profile));
 
     /* make_route_policy resolves the supported policy (first match wins). */
     assert(std::holds_alternative<SelectPolicy>(make_route_policy(select_profile)));
@@ -131,6 +149,12 @@ int32_t main(void) {
     /* Unsupported routes never dispatch. */
     reset();
     result = run_route(auto_profile, &request, 1);
+    assert(result.status.code == ROUTE_UNSUPPORTED && !result.fallback_used);
+    assert(state.select_calls == 0 && state.tcp_calls == 0 && state.multicast_calls == 0);
+
+    /* The direct 98260 route never enters the futex middleware dispatch. */
+    reset();
+    result = run_route(direct_profile, &request, 1);
     assert(result.status.code == ROUTE_UNSUPPORTED && !result.fallback_used);
     assert(state.select_calls == 0 && state.tcp_calls == 0 && state.multicast_calls == 0);
 

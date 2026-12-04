@@ -277,7 +277,15 @@ namespace ghostlock::binary_profile {
              * is rejected instead of being inferred. */
             if (out->route != profile::kRouteTcpZerocopy &&
                 out->route != profile::kRouteSelectStack &&
-                out->route != profile::kRouteMulticastWaiter) {
+                out->route != profile::kRouteMulticastWaiter &&
+                out->route != profile::kRouteDirect98260) {
+                return -1;
+            }
+            /* The 98260 backend and the direct route are one catalogued pair;
+             * a mismatched document is rejected instead of decoded (mirrors
+             * Kotlin's NativeProfileDocument). */
+            if ((backend == kBackendCve202698260) !=
+                (out->route == profile::kRouteDirect98260)) {
                 return -1;
             }
 
@@ -367,7 +375,13 @@ namespace ghostlock::binary_profile {
         write_le(bytes, kMagic, 4);
         write_le(bytes + 4, kVersion, 2);
         write_le(bytes + 6, kFrontendRootChild, 2);
-        write_le(bytes + 8, kBackendCve202643499, 2);
+        /* Unlike the wire's route/backend pairing, the transport struct has no
+         * backend slot: derive it from the route (same rule as Kotlin). */
+        write_le(bytes + 8,
+                 in->route == profile::kRouteDirect98260
+                     ? kBackendCve202698260
+                     : kBackendCve202643499,
+                 2);
         write_le(bytes + 10, in->route, 2);
         write_le(bytes + 12, release_length, 2);
         memcpy(bytes + kHeaderSize, in->uname_r, release_length);

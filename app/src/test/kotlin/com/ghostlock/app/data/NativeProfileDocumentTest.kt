@@ -1,6 +1,7 @@
 package com.ghostlock.app.data
 
 import com.ghostlock.app.data.route.MulticastConfig
+import com.ghostlock.app.data.route.RouteKind
 import com.ghostlock.app.data.route.SelectConfig
 import com.ghostlock.app.data.route.TcpConfig
 import org.junit.Assert.assertEquals
@@ -76,6 +77,17 @@ class NativeProfileDocumentTest {
         assertEquals(2, readU16(bytes, 10)) // select_stack
         assertEquals(release.length, releaseLength(bytes))
         assertEquals(release, String(bytes, 16, releaseLength(bytes), Charsets.UTF_8))
+    }
+
+    @Test
+    fun `direct_98260 selects the 98260 backend and carries no route section`() {
+        val bytes = doc(RouteKind.DIRECT_98260.token).toBinary()
+        assertEquals(1, readU16(bytes, 6)) // frontend root_child
+        assertEquals(3, readU16(bytes, 8)) // backend cve_2026_98260
+        assertEquals(RouteKind.DIRECT_98260.wire.toInt(), readU16(bytes, 10))
+        assertTrue(sections(bytes).none { it.name.startsWith("route.") })
+        val decoded = NativeProfileDocument.fromBinary(bytes)!!
+        assertEquals(RouteKind.DIRECT_98260, RouteKind.fromWire(decoded.routeKind))
     }
 
     @Test

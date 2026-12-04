@@ -128,6 +128,26 @@ namespace ghostlock::route {
 #endif
     };
 
+    /* Whole-chain CVE-2026-98260 route. It fills the middleware axis of
+     * ComponentSelection so the catalogue and Pipeline stay uniform, but it is
+     * NOT a futex middleware: the cve_2026_98260 backend runs the staged
+     * run.sh and never performs a PI write, so this policy only satisfies the
+     * compile-time contract. It is deliberately absent from RoutePolicyList:
+     * registering it would add another branch to the 43499 PI dispatch loops
+     * (run_route / route_capability) and move the attack-function codegen that
+     * cmp_disasm pins. */
+    struct Direct98260Policy : RoutePolicyDefaults {
+        static constexpr RouteKind kind = RouteKind::Direct98260;
+
+        static bool supported(const profile::TargetProfile &profile) noexcept {
+            return profile.supports(kind);
+        }
+
+        static RouteStatus run(const memory::WriteRequest *) {
+            return RouteStatus{.code = ROUTE_UNSUPPORTED};
+        }
+    };
+
     /* Compile-time middleware contract (Batch 4, D1=B slice 3c): every route
      * policy must expose the side-effecting route hooks. A policy inherits the
      * neutral defaults; a signature drift or a missing hook fails here. */
@@ -142,6 +162,7 @@ namespace ghostlock::route {
     static_assert(MiddlewarePolicy<SelectPolicy>);
     static_assert(MiddlewarePolicy<TcpPolicy>);
     static_assert(MiddlewarePolicy<MulticastPolicy>);
+    static_assert(MiddlewarePolicy<Direct98260Policy>);
 
     /* The single registry. Appending a policy here wires every generic loop
      * below (variant, selection, fallback lookup, capabilities). */

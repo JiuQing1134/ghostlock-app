@@ -30,18 +30,21 @@ namespace ghostlock::binary_profile {
     inline constexpr uint16_t kVersion = 2u;
     /* Known component ids. The full catalog is decoded here; an id that is
      * known but unavailable (UMH / cve_2026_64560) is accepted at decode time
-     * and rejected by the orchestrator before the attack starts. */
+     * and rejected by the orchestrator before the attack starts. The 98260
+     * backend is available but pairs only with the direct_98260 route. */
     inline constexpr uint16_t kFrontendRootChild = 1u;
     inline constexpr uint16_t kFrontendUmhForward = 2u;
     inline constexpr uint16_t kBackendCve202643499 = 1u;
     inline constexpr uint16_t kBackendCve20264560 = 2u;
+    inline constexpr uint16_t kBackendCve202698260 = 3u;
 
     [[nodiscard]] constexpr bool frontend_known(uint16_t id) noexcept {
         return id == kFrontendRootChild || id == kFrontendUmhForward;
     }
 
     [[nodiscard]] constexpr bool backend_known(uint16_t id) noexcept {
-        return id == kBackendCve202643499 || id == kBackendCve20264560;
+        return id == kBackendCve202643499 || id == kBackendCve20264560 ||
+               id == kBackendCve202698260;
     }
 
     /* Component selection as decoded from the transport. v2 fills the single

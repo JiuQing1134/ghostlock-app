@@ -84,7 +84,13 @@ data class ProfileConfig(
 ) {
     companion object {
         /** Routes a profile may declare ("" is the inference fallback). */
-        val Routes = listOf("tcp_zerocopy", "select_stack", "multicast_waiter")
+        val Routes = listOf("tcp_zerocopy", "select_stack", "multicast_waiter", "direct_98260")
+
+        /**
+         * Fallback targets. `direct_98260` is a whole-chain backend route with
+         * no middleware, so it cannot be a fallback for a futex route.
+         */
+        val FallbackRoutes = listOf("tcp_zerocopy", "select_stack", "multicast_waiter")
 
         /**
          * Route-independent execution tuning paths the general editor always
@@ -124,6 +130,66 @@ data class KernelOffsets(
     val scalars: Map<String, Long?>,
     val symbols: Map<String, Long?>,
     val structFields: Map<String, Long?>,
+)
+
+/* ---- CVE-2026-98260 app-side state ------------------------------------ */
+
+/** One preflight/run blocker for the CVE-2026-98260 chain. */
+data class Cve98260Issue(val code: String, val detail: String = "")
+
+/** One visible phase of a CVE-2026-98260 run. */
+data class Cve98260RunStep(
+    val phase: String,
+    val state: String,
+    val progress: Int = 0,
+    val total: Int = 0,
+)
+
+/**
+ * Result of the post-DONE probe: the temporary root is only usable when the
+ * su call returns uid 0 in the KernelSU domain and the module stayed loaded.
+ */
+data class Cve98260Verification(
+    val uid: String = "",
+    val context: String = "",
+    val selinux: String = "",
+    val moduleLive: Boolean = false,
+    val managerInstalled: Boolean = false,
+    val ksudInstalled: Boolean = false,
+    val ok: Boolean = false,
+) {
+    companion object {
+        /** Parses the single `[verify] key=value ...` line emitted by the shell service. */
+        fun parse(line: String): Cve98260Verification? {
+            if (!line.startsWith(VerifyPrefix)) return null
+            val fields = line.removePrefix(VerifyPrefix).trim().split(' ')
+                .mapNotNull { token ->
+                    val index = token.indexOf('=')
+                    if (index <= 0) null else token.substring(0, index) to token.substring(index + 1)
+                }
+                .toMap()
+            return Cve98260Verification(
+                uid = fields["uid"].orEmpty(),
+                context = fields["context"].orEmpty(),
+                selinux = fields["selinux"].orEmpty(),
+                moduleLive = fields["module"] == "live",
+                managerInstalled = fields["manager"] == "present",
+                ksudInstalled = fields["ksud"] == "present",
+                ok = fields["ok"] == "true",
+            )
+        }
+
+        const val VerifyPrefix = "[verify] "
+    }
+}
+
+/** Aggregated outcome of one CVE-2026-98260 attempt, read by the UI. */
+data class Cve98260Report(
+    val started: Boolean = false,
+    val issue: Cve98260Issue? = null,
+    val parked: Boolean = false,
+    val verification: Cve98260Verification? = null,
+    val success: Boolean = false,
 )
 
 sealed interface OffsetImportResult {

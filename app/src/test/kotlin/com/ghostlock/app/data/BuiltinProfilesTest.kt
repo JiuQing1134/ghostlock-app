@@ -140,12 +140,46 @@ class BuiltinProfilesTest {
                 }
                 assertTrue("${entry.release}: kernelsnitch.collisions missing",
                     "kernelsnitch.collisions" in paths)
-                assertTrue("${entry.release}: route branch missing",
-                    paths.any { it.startsWith("route.") })
+                /* direct_98260 is a whole-chain backend route; it carries no
+                 * middleware geometry, so it has no route leaves. */
+                if (config.route != "direct_98260") {
+                    assertTrue("${entry.release}: route branch missing",
+                        paths.any { it.startsWith("route.") })
+                }
                 /* Execution tuning belongs to the general page, never here. */
                 assertTrue("${entry.release}: execution leaked into advanced tree",
                     paths.none { it.startsWith("execution") })
             }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `MLY 6_12_58 resolves to direct_98260 and recommends shizuku`() = runBlocking {
+        val root = Files.createTempDirectory("mly-98260").toFile()
+        try {
+            val controller = AndroidProfileConfigController(
+                context = context,
+                filesDir = root,
+                userProfiles = UserProfileStore(
+                    directory = root.resolve("user_profiles"),
+                    assetLoader = AssetConfigLoader(context),
+                ),
+                preferences = context.getSharedPreferences("mly-98260", 0)
+                    .also { it.edit().clear().commit() },
+            )
+            val release = "6.12.58-android16-6-g3a7ac1674240-abogki541502914-4k"
+            /* The bundled index must match this release exactly so the profile
+             * is auto-selected; no manual route pick is needed on the MLY. */
+            assertTrue(release in BuiltinProfileCatalog(context).unames)
+            assertTrue(release in BuiltinProfileCatalog(context).recommendShizuku)
+            val config = controller.load(release, pair)
+            assertTrue("MLY profile did not resolve", config.hasProfile)
+            assertEquals("direct_98260", config.route)
+            val blob = controller.nativeDocument(config)
+            assertNotNull(blob)
+            assertTrue(Cve98260Assets.isDirect98260(blob!!))
         } finally {
             root.deleteRecursively()
         }

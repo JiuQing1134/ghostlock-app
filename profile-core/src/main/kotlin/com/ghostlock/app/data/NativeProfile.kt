@@ -50,7 +50,7 @@ data class NativeProfileDocument(
         buffer.putInt(Magic.toInt())
         buffer.putShort(Version.toShort())
         buffer.putShort(FrontendRootChild.toShort())
-        buffer.putShort(BackendCve202643499.toShort())
+        buffer.putShort(backendForRoute(routeKind).toShort())
         buffer.putShort(routeKind.toShort())
         buffer.putShort(releaseBytes.size.toShort())
         buffer.putShort(Reserved.toShort())
@@ -232,8 +232,18 @@ data class NativeProfileDocument(
         private const val FrontendUmhForward: UShort = 2u
         private const val BackendCve202643499: UShort = 1u
         private const val BackendCve20264560: UShort = 2u
+        private const val BackendCve202698260: UShort = 3u
         private const val HeaderSize = 16
         private const val Reserved: UShort = 0u
+
+        /**
+         * The route and the backend are one catalogued combination on the
+         * native side: `direct_98260` only exists with `cve_2026_98260`, every
+         * other route only with `cve_2026_43499`.
+         */
+        private fun backendForRoute(routeKind: UInt): UShort =
+            if (routeKind == RouteKind.DIRECT_98260.wire) BackendCve202698260
+            else BackendCve202643499
 
         fun routeKind(route: String?): UInt = RouteKind.fromToken(route)?.wire ?: 0u
 
@@ -297,8 +307,15 @@ data class NativeProfileDocument(
             /* Unknown ids are rejected here; known-but-unavailable ids (UMH,
              * cve_2026_64560) decode and are rejected by the orchestrator. */
             if (frontend != FrontendRootChild && frontend != FrontendUmhForward) return null
-            if (backend != BackendCve202643499 && backend != BackendCve20264560) return null
+            if (backend != BackendCve202643499 && backend != BackendCve20264560 &&
+                backend != BackendCve202698260
+            ) {
+                return null
+            }
             val kind = RouteKind.fromWire(middleware.toUInt()) ?: return null
+            /* cve_2026_98260 and direct_98260 are one catalogued pair; a
+             * mismatched document is rejected instead of decoded. */
+            if ((backend == BackendCve202698260) != (kind == RouteKind.DIRECT_98260)) return null
             val releaseLength = buffer.short.toInt() and 0xffff
             buffer.short // reserved
             if (buffer.remaining() < releaseLength + 2) return null
@@ -628,6 +645,7 @@ private fun routeSectionName(route: UInt): String = when (RouteKind.fromWire(rou
     RouteKind.TCP_ZEROCOPY -> "route.tcp_zerocopy"
     RouteKind.SELECT_STACK -> "route.select_stack"
     RouteKind.MULTICAST_WAITER -> "route.multicast_waiter"
+    RouteKind.DIRECT_98260 -> "route.direct_98260"
     null -> ""
 }
 

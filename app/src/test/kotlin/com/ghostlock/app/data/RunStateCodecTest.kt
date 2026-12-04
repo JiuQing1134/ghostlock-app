@@ -42,4 +42,12 @@ class RunStateCodecTest {
         assertNull(RunStateCodec.parseStuckStep("not a config"))
         assertNull(RunStateCodec.parseStuckStep("{\"steps\": {}}"))
     }
+
+    @Test
+    fun `cve98260 is a tracked step usable for panic diagnosis`() {
+        assertTrue(RunStateCodec.Steps.contains("cve98260"))
+        val steps = RunStateCodec.Steps.associateWith { RunStateCodec.Completed }.toMutableMap()
+        steps["cve98260"] = RunStateCodec.InProgress
+        assertEquals("cve98260", RunStateCodec.parseStuckStep(RunStateCodec.encode(steps, 5L)))
+    }
 }
